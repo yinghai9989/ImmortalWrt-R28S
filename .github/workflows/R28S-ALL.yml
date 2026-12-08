@@ -35,16 +35,16 @@ jobs:
       matrix:
         CONFIG: ${{ fromJSON(inputs.CONFIGS || '["RK3528-R28S-FULL"]') }}
         SOURCE: [immortalwrt/immortalwrt]
-        BRANCH: [master]
+        BRANCH: [openwrt-25.12]
 
     uses: ./.github/workflows/WRT-CORE.yml
     with:
       WRT_CONFIG: ${{matrix.CONFIG}}
       WRT_THEME: argon
-      WRT_NAME: DWRT
-      WRT_SSID: DWRT
-      WRT_WORD: 12345678
-      WRT_IP: 192.168.10.1
+      WRT_NAME: R28S
+      WRT_SSID: TRAVEL4ME
+      WRT_WORD: fafbfcfdfe
+      WRT_IP: 192.168.123.219
       WRT_PW: password
       WRT_REPO: https://github.com/${{matrix.SOURCE}}.git
       WRT_BRANCH: ${{matrix.BRANCH}}

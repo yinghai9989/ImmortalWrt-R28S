@@ -29,19 +29,68 @@ else
 	echo "[2] device def already present, skip"
 fi
 
-# ---- 2.5) 让 r28s 触发编译 zero2 的 U-Boot ----
-# 现象: pine64-img 打包时 dd 找不到 nanopi-zero2-rk3528-u-boot-rockchip.bin
-# 根因: uboot-rockchip/Makefile 里 U-Boot/nanopi-zero2-rk3528 的 BUILD_DEVICES 只含
-#       friendlyarm_nanopi-zero2, 不含新增的 friendlyarm_nanopi-r28s, 故编 r28s 时不编该 U-Boot
-# 修法: 把 r28s 追加进该 target 的 BUILD_DEVICES 列表
-UBOOT_MK="./package/boot/uboot-rockchip/Makefile"
-if [ -f "$UBOOT_MK" ] && ! grep -A3 "define U-Boot/nanopi-zero2-rk3528" "$UBOOT_MK" | grep -q "friendlyarm_nanopi-r28s"; then
-	sed -i '/define U-Boot\/nanopi-zero2-rk3528/,/endef/ s/friendlyarm_nanopi-zero2$/friendlyarm_nanopi-zero2 \\\n    friendlyarm_nanopi-r28s/' "$UBOOT_MK"
-	echo "[2.5] nanopi-zero2-rk3528 U-Boot BUILD_DEVICES += r28s"
-	grep -A5 "define U-Boot/nanopi-zero2-rk3528" "$UBOOT_MK" | head -8
-else
-	echo "[2.5] zero2 U-Boot already covers r28s or mk missing, skip"
-fi
+# ---- 2.5) 升级 U-Boot 到 2026.10(master 整套 uboot-rockchip 包) ----
+# 根因: 25.12 的 U-Boot 2025.10 对 RK3528 支持不完整(缺电源域/PCIe), 移植 nanopi-zero2
+#       运行时起不来; 且 25.12 的 uboot-rockchip patches 针对 2025.10, 单独升 PKG_VERSION
+#       补丁会失败; 2026.10 还需新下载源(git.u-boot-project.org) + v前缀构建目录.
+#       master 整套(2026.10 + patches + nanopi-zero2 target)已验证, ATF/TPL 与 25.12 一致.
+# 修法: ① git checkout master 的 uboot-rockchip 包(Makefile+patches)
+#       ② include/u-boot.mk 加 2026.10 下载源 + v前缀构建目录
+#       ③ nanopi-zero2 BUILD_DEVICES 加 r28s(master 只有 zero2)
+UBOOT_PKG="./package/boot/uboot-rockchip"
+UBOOT_MK="$UBOOT_PKG/Makefile"
+U_BOOT_MK="./include/u-boot.mk"
+
+# ① 用 master 的 uboot-rockchip 包替换 25.12 的(先删 25.12 旧目录, 避免残留旧补丁)
+git fetch --depth=1 origin master 2>/dev/null
+rm -rf package/boot/uboot-rockchip/
+git checkout FETCH_HEAD -- package/boot/uboot-rockchip/
+echo "[2.5a] uboot-rockchip -> master"
+grep -E "^PKG_VERSION:|^PKG_HASH:" "$UBOOT_MK"
+
+# ② include/u-boot.mk: 加 2026.10 下载源 + v前缀构建目录
+python3 - "$U_BOOT_MK" <<'PYEOF'
+import sys
+mk = sys.argv[1]
+with open(mk) as f:
+    c = f.read()
+if 'git.u-boot-project.org' not in c:
+    c = c.replace(
+        'PKG_SOURCE_URL = \\\n\thttps://mirror.cyberbits.eu/u-boot \\',
+        'PKG_SOURCE_URL = \\\n\thttps://git.u-boot-project.org/u-boot/u-boot/-/releases/v$(PKG_VERSION)/downloads \\\n\thttps://mirror.cyberbits.eu/u-boot \\',
+        1
+    )
+if 'u-boot-v$(PKG_VERSION)' not in c:
+    c = c.replace(
+        'PKG_BUILD_DIR = $(BUILD_DIR)/$(PKG_NAME)-$(BUILD_VARIANT)/$(PKG_NAME)-$(PKG_VERSION)\n',
+        'PKG_BUILD_DIR = $(BUILD_DIR)/$(PKG_NAME)-$(BUILD_VARIANT)/$(PKG_NAME)-$(PKG_VERSION)\nifndef PKG_SOURCE_PROTO\nifeq ($(firstword $(sort $(PKG_VERSION) 2026.10)),2026.10)\n  PKG_BUILD_DIR = $(BUILD_DIR)/$(PKG_NAME)-$(BUILD_VARIANT)/$(PKG_NAME)-v$(PKG_VERSION)\nendif\nendif\n',
+        1
+    )
+with open(mk, 'w') as f:
+    f.write(c)
+print('u-boot.mk patched: 下载源 + v前缀构建目录')
+PYEOF
+echo "[2.5b] u-boot.mk patched"
+grep -nE "git.u-boot-project.org|u-boot-v" "$U_BOOT_MK"
+
+# ③ nanopi-zero2 BUILD_DEVICES 加 r28s
+python3 - "$UBOOT_MK" <<'PYEOF'
+import sys
+mk = sys.argv[1]
+with open(mk) as f:
+    c = f.read()
+if 'friendlyarm_nanopi-r28s' not in c:
+    c = c.replace(
+        '    friendlyarm_nanopi-zero2\nendef',
+        '    friendlyarm_nanopi-zero2 \\\n    friendlyarm_nanopi-r28s\nendef',
+        1
+    )
+with open(mk, 'w') as f:
+    f.write(c)
+print('nanopi-zero2 BUILD_DEVICES += r28s')
+PYEOF
+echo "[2.5c] r28s added to nanopi-zero2 BUILD_DEVICES"
+grep -A6 "define U-Boot/nanopi-zero2-rk3528" "$UBOOT_MK" | head -7
 
 # ---- 3) board.d 网口映射 ----
 # ★compatible 前缀必须与 dts 一致 = "friendlyelec,nanopi-r28s"(不是 friendlyarm!)★
